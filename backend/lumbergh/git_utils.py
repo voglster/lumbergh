@@ -304,6 +304,87 @@ def _content_entries(
     return entries
 
 
+LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/"
+# An LFS smudge may download the object from the remote on demand.
+BLOB_READ_TIMEOUT_SECONDS = 30
+
+
+def read_blob(cwd: Path, ref: str, path: str) -> bytes | None:
+    """A file's bytes as they stand at ``ref``, or None if it isn't there.
+
+    Runs the repository's smudge filters, so an LFS-tracked file comes back as
+    its real content rather than its pointer; when the LFS object can't be had,
+    the pointer is all there is, and that is reported as nothing.
+    """
+    if ref.startswith("-"):
+        return None
+    try:
+        result = subprocess.run(
+            ["git", "cat-file", "--filters", f"{ref}:{path}"],
+            cwd=cwd,
+            capture_output=True,
+            timeout=BLOB_READ_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0 or result.stdout.startswith(LFS_POINTER_PREFIX):
+        return None
+    return result.stdout
+
+
+# Files read out of history, kept on disk so they can be served with byte
+# ranges — an audio or video player that can't seek reports no duration.
+BLOB_CACHE_DIR = Path(tempfile.gettempdir()) / "lumbergh-blobs"
+BLOB_CACHE_MAX_FILES = 200
+
+
+def _blob_id(cwd: Path, ref: str, path: str) -> str | None:
+    if ref.startswith("-"):
+        return None
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", f"{ref}:{path}"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    blob_id = result.stdout.strip()
+    return blob_id if result.returncode == 0 and blob_id else None
+
+
+def _prune_blob_cache() -> None:
+    entries = sorted(BLOB_CACHE_DIR.iterdir(), key=lambda f: f.stat().st_mtime, reverse=True)
+    for stale in entries[BLOB_CACHE_MAX_FILES:]:
+        stale.unlink(missing_ok=True)
+
+
+def blob_file(cwd: Path, ref: str, path: str) -> Path | None:
+    """A file on disk holding ``path`` as it stands at ``ref``, or None.
+
+    Named by git's object id, so every ref that shares a version shares one
+    copy, and a cached copy is never stale.
+    """
+    blob_id = _blob_id(cwd, ref, path)
+    if blob_id is None:
+        return None
+    cached = BLOB_CACHE_DIR / blob_id
+    if cached.is_file():
+        cached.touch()
+        return cached
+    data = read_blob(cwd, ref, path)
+    if data is None:
+        return None
+    BLOB_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=BLOB_CACHE_DIR, delete=False) as partial:
+        partial.write(data)
+    Path(partial.name).replace(cached)
+    _prune_blob_cache()
+    return cached
+
+
 def get_full_diff_with_untracked(cwd: Path) -> dict:
     """
     Get git diff for all changed files, including untracked files.

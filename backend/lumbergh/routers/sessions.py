@@ -5,6 +5,7 @@ Stores metadata in ~/.config/lumbergh/sessions.json
 
 import asyncio
 import logging
+import mimetypes
 import re
 import shlex
 import shutil
@@ -39,6 +40,7 @@ from lumbergh.file_utils import get_file_language, list_project_files, validate_
 from lumbergh.git_identity import graph_identity
 from lumbergh.git_utils import (
     amend_commit,
+    blob_file,
     checkout_branch,
     create_branch_at,
     delete_branch,
@@ -1538,6 +1540,20 @@ async def session_git_diff(name: str):
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/{name}/git/blob")
+def session_git_blob(name: str, ref: str, path: str):
+    """A file's raw bytes at a commit, for previewing media the working tree no
+    longer has (a commit on another branch, a deleted file).
+
+    Sync on purpose: an LFS smudge can download the object from the remote.
+    """
+    cached = blob_file(get_session_workdir(name), ref, path)
+    if cached is None:
+        raise HTTPException(status_code=404, detail=f"{path} not found at {ref}")
+    media_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
+    return FileResponse(cached, media_type=media_type)
 
 
 @router.post("/{name}/git/invalidate")

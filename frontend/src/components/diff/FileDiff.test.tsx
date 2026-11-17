@@ -70,3 +70,45 @@ describe('inline markdown rendering', () => {
     expect(screen.queryByTestId('inline-markdown-toggle')).toBeNull()
   })
 })
+
+describe('media previews', () => {
+  const soundFile: DiffFile = {
+    path: 'assets/voices/hello.ogg',
+    diff: 'diff --git a/assets/voices/hello.ogg b/assets/voices/hello.ogg\nBinary files a/x and b/x differ',
+  }
+
+  function renderMedia(file: DiffFile, mediaRefs?: { old: string; new: string | null }) {
+    return render(
+      <ThemeProvider>
+        <FileDiff file={file} onBack={() => {}} sessionName="octo" mediaRefs={mediaRefs} />
+      </ThemeProvider>
+    )
+  }
+
+  function mediaSrc(container: HTMLElement, selector: string) {
+    return decodeURIComponent(container.querySelector(selector)?.getAttribute('src') ?? '')
+  }
+
+  it('plays a sound file from the working tree', () => {
+    const { container } = renderMedia(soundFile)
+    expect(mediaSrc(container, 'audio')).toContain('/sessions/octo/files/assets/voices/hello.ogg')
+    expect(screen.queryByTestId('diff-view')).toBeNull()
+  })
+
+  it('loads the file as it stands at the viewed commit', () => {
+    const { container } = renderMedia(soundFile, { old: 'abc123^', new: 'abc123' })
+    const src = mediaSrc(container, 'audio')
+    expect(src).toContain('/sessions/octo/git/blob?')
+    expect(src).toContain('ref=abc123&')
+    expect(src).toContain('path=assets/voices/hello.ogg')
+  })
+
+  it('shows a deleted file as it was before the deletion', () => {
+    const deleted: DiffFile = {
+      path: 'shots/old.png',
+      diff: 'diff --git a/shots/old.png b/shots/old.png\ndeleted file mode 100644\nBinary files a/shots/old.png and /dev/null differ',
+    }
+    const { container } = renderMedia(deleted, { old: 'HEAD', new: null })
+    expect(mediaSrc(container, 'img')).toContain('ref=HEAD&')
+  })
+})

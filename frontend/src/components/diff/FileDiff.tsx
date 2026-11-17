@@ -4,6 +4,8 @@ import { highlighter } from '@git-diff-view/lowlight'
 import { _cacheMap } from '@git-diff-view/core'
 import { ArrowLeft, Play, Maximize2, Eye, Code2 } from 'lucide-react'
 import { getApiBase } from '../../config'
+import { diffMediaUrl, mediaKind, WORKING_TREE_REFS, type MediaRefs } from '../../utils/media'
+import MediaPreview from '../MediaPreview'
 import type { DiffFile } from './types'
 import { extractDiffContent, getFileStats, getLangFromPath, reviewFilePrompt } from './utils'
 import FilePicker from './FilePicker'
@@ -16,29 +18,14 @@ import { useTheme } from '../../hooks/useTheme'
 // into skipping initSyntax() on subsequent renders.
 _cacheMap.setMaxLength(0)
 
-const IMAGE_EXTENSIONS = new Set([
-  '.png',
-  '.jpg',
-  '.jpeg',
-  '.gif',
-  '.svg',
-  '.webp',
-  '.ico',
-  '.bmp',
-  '.avif',
-])
-
-function isImagePath(path: string): boolean {
-  const ext = path.slice(path.lastIndexOf('.')).toLowerCase()
-  return IMAGE_EXTENSIONS.has(ext)
-}
-
 interface Props {
   file: DiffFile
   files?: DiffFile[]
   onSelectFile?: (path: string) => void
   onBack: () => void
   sessionName?: string
+  /** Revisions the diff's two sides come from; omitted means working changes. */
+  mediaRefs?: MediaRefs
   onFocusTerminal?: () => void
   onCloseExpanded?: () => void
   onExpand?: () => void
@@ -116,6 +103,7 @@ const FileDiff = memo(function FileDiff({
   onSelectFile,
   onBack,
   sessionName,
+  mediaRefs,
   onFocusTerminal,
   onCloseExpanded,
   onExpand,
@@ -149,6 +137,7 @@ const FileDiff = memo(function FileDiff({
   const oldContent = file.oldContent ?? ''
   const newContent = file.newContent ?? ''
   const isMarkdown = file.path.endsWith('.md')
+  const media = mediaKind(file.path)
   // A deleted file has no new content left to render.
   const markdownSource = newContent || oldContent
   const showInlineMarkdown = isMarkdown && renderMarkdown
@@ -305,16 +294,12 @@ const FileDiff = memo(function FileDiff({
             <MarkdownBody content={markdownSource} />
           </div>
         </div>
-      ) : isImagePath(file.path) ? (
-        <div className="flex-1 overflow-auto flex items-center justify-center gap-8 p-4 bg-[repeating-conic-gradient(#80808018_0%_25%,transparent_0%_50%)] bg-[length:20px_20px]">
-          {sessionName && (
-            <img
-              src={`${getApiBase()}/sessions/${sessionName}/files/${file.path}?raw=1`}
-              alt={file.path}
-              className="max-w-full max-h-full object-contain"
-            />
-          )}
-        </div>
+      ) : media && sessionName ? (
+        <MediaPreview
+          kind={media}
+          src={diffMediaUrl(sessionName, file.path, file.diff, mediaRefs ?? WORKING_TREE_REFS)}
+          label={file.path}
+        />
       ) : (
         <div
           className="flex-1 overflow-auto relative diff-font-size-override"

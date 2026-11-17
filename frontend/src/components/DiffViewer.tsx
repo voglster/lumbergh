@@ -5,6 +5,7 @@ import { getApiBase } from '../config'
 import { FileList, FileDiff, BranchSelector, commitHeaderInfo } from './diff'
 import RemoteStatusView from './diff/RemoteStatusView'
 import type { DiffData, CommitDiff } from './diff'
+import { commitMediaRefs } from '../utils/media'
 
 interface Props {
   sessionName?: string
@@ -372,6 +373,7 @@ const DiffViewer = memo(function DiffViewer({
   }
 
   const getCurrentCommitInfo = () => commitHeaderInfo(commitData, view.commit, view.compare)
+  const mediaRefs = view.commit && commitData ? commitMediaRefs(commitData) : undefined
 
   const handleSendToTerminal = useCallback(
     async (text: string, sendEnter: boolean) => {
@@ -499,6 +501,7 @@ const DiffViewer = memo(function DiffViewer({
             onSelectFile={handleSelectFile}
             onBack={handleBackToChanges}
             sessionName={sessionName}
+            mediaRefs={mediaRefs}
             onFocusTerminal={onFocusTerminal}
             onCloseExpanded={expanded ? () => setExpanded(false) : undefined}
             onExpand={handleExpand}

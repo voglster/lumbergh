@@ -1,3 +1,5 @@
+import { mediaKind, workingTreeFileUrl } from '../utils/media'
+import MediaPreview from './MediaPreview'
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import hljs from 'highlight.js'
 import hljsDarkUrl from 'highlight.js/styles/github-dark.css?url'
@@ -110,23 +112,6 @@ interface FileContent {
   path: string
 }
 
-const IMAGE_EXTENSIONS = new Set([
-  '.png',
-  '.jpg',
-  '.jpeg',
-  '.gif',
-  '.svg',
-  '.webp',
-  '.ico',
-  '.bmp',
-  '.avif',
-])
-
-function isImagePath(path: string): boolean {
-  const ext = path.slice(path.lastIndexOf('.')).toLowerCase()
-  return IMAGE_EXTENSIONS.has(ext)
-}
-
 // Resolve the backend's extension hint (e.g. 'py', 'feature') to a friendly
 // label via highlight.js's alias table; fall back to the raw hint.
 function languageLabel(hint: string): string {
@@ -159,16 +144,14 @@ function FileContentBody({
   contentRef: React.RefObject<HTMLPreElement | null>
   getHighlightedCode: (content: string, language: string) => string
 }) {
-  if (isImagePath(selectedFile.path)) {
+  const media = mediaKind(selectedFile.path)
+  if (media) {
     return (
-      <div className="flex-1 overflow-auto flex items-center justify-center p-4 bg-[repeating-conic-gradient(#80808018_0%_25%,transparent_0%_50%)] bg-[length:20px_20px]">
-        <img
-          src={`${getApiBase()}${sessionName ? `/sessions/${sessionName}/files/${selectedFile.path}` : `/files/${selectedFile.path}`}?raw=1`}
-          alt={selectedFile.path}
-          crossOrigin="anonymous"
-          className="max-w-full max-h-full object-contain"
-        />
-      </div>
+      <MediaPreview
+        kind={media}
+        src={workingTreeFileUrl(selectedFile.path, sessionName)}
+        label={selectedFile.path}
+      />
     )
   }
 
@@ -549,6 +532,12 @@ export default function FileBrowser({ sessionName, onFocusTerminal }: Props) {
     const isMobile = window.matchMedia('(max-width: 767px)').matches
     if (isMobile) {
       setSidebarCollapsed(true)
+    }
+
+    if (mediaKind(path)) {
+      setSelectedFile({ content: '', language: '', path })
+      setLoadingFile(false)
+      return
     }
 
     try {

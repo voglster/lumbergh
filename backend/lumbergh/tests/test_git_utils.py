@@ -18,6 +18,7 @@ from lumbergh.git_utils import (
     get_porcelain_status,
     get_range_diff,
     parse_diff_output,
+    read_blob,
     search_commits,
     stage_all_and_commit,
 )
@@ -523,3 +524,32 @@ class TestSearchCommitsBySha:
 
         assert hashes[2] in found
         assert len(found) == 2
+
+
+class TestReadBlob:
+    def test_reads_a_file_deleted_from_the_working_tree(self, mock_git_repo):
+        image = mock_git_repo / "shot.png"
+        image.write_bytes(b"\x89PNG\r\n\x1a\n\x00pixels")
+        subprocess.run(["git", "add", "-A"], cwd=mock_git_repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "shot"], cwd=mock_git_repo, check=True)
+        subprocess.run(["git", "rm", "-q", "shot.png"], cwd=mock_git_repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "drop shot"], cwd=mock_git_repo, check=True)
+
+        assert read_blob(mock_git_repo, "HEAD~1", "shot.png") == b"\x89PNG\r\n\x1a\n\x00pixels"
+
+    def test_unknown_path_or_ref_reads_nothing(self, mock_git_repo):
+        assert read_blob(mock_git_repo, "HEAD", "missing.png") is None
+        assert read_blob(mock_git_repo, "no-such-ref", "README.md") is None
+
+    def test_option_shaped_ref_is_refused(self, mock_git_repo):
+        assert read_blob(mock_git_repo, "--output=/tmp/x", "README.md") is None
+
+    def test_lfs_pointer_whose_object_is_missing_reads_nothing(self, mock_git_repo):
+        pointer = (
+            "version https://git-lfs.github.com/spec/v1\noid sha256:" + "0" * 64 + "\nsize 12345\n"
+        )
+        (mock_git_repo / "song.ogg").write_text(pointer)
+        subprocess.run(["git", "add", "-A"], cwd=mock_git_repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "song"], cwd=mock_git_repo, check=True)
+
+        assert read_blob(mock_git_repo, "HEAD", "song.ogg") is None
