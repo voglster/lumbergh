@@ -236,6 +236,7 @@ def _fake_pty() -> MagicMock:
     pty = MagicMock()
     pty.cols = 80
     pty.rows = 24
+    pty.write_async = AsyncMock()
 
     def resize(cols: int, rows: int) -> None:
         pty.cols, pty.rows = cols, rows
@@ -621,3 +622,20 @@ async def test_client_joining_before_any_poll_is_not_replayed_anything(
     await mgr.register_client("s1", client)
 
     assert client.messages == []
+
+
+async def test_escape_bypasses_the_attached_clients_key_bindings(mocker: MockerFixture) -> None:
+    """A lone Escape written into the attached tmux client is held as an Alt prefix,
+    so a double-tap reads as M-Escape (Omarchy binds it to kill-pane) and Escape then
+    an arrow as M-Up/M-Down (switch-client). send-keys delivers to the pane directly."""
+    send_key = mocker.patch("lumbergh.session_manager.send_key_to_pane", new=AsyncMock())
+    mgr = SessionManager()
+    managed = _register(mgr, "s", AsyncMock())
+
+    await mgr.handle_client_message("s", {"type": "input", "data": "\x1b"})
+    await mgr.handle_client_message("s", {"type": "input", "data": "\x1b"})
+    await mgr.handle_client_message("s", {"type": "input", "data": "x"})
+
+    assert send_key.await_args_list == [mocker.call("s", "Escape")] * 2
+    written = [c.args[0] for c in cast("AsyncMock", managed.pty.write_async).await_args_list]
+    assert written == [b"x"]

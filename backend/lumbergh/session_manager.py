@@ -73,6 +73,36 @@ def _parse_pane_state(raw: str) -> PaneState:
     return PaneState(copy_mode=mode == "copy-mode", mouse_app="1" in mouse_flags)
 
 
+ESCAPE = "\x1b"
+
+
+async def send_key_to_pane(session_name: str, key: str) -> None:
+    """Deliver a key straight to the pane with ``tmux send-keys``.
+
+    Bytes written to the PTY go through the attached tmux client, which parses
+    them against the root key table first. A lone Escape is held there as an
+    Alt prefix, so the next key the user sends turns into an Alt chord: a
+    double-tapped Escape becomes M-Escape (kill-pane in Omarchy's tmux config,
+    which takes the whole session with it) and Escape then Up becomes M-Up
+    (switch-client). send-keys skips the key table.
+    """
+    proc = await asyncio.create_subprocess_exec(
+        TMUX_CMD,
+        "send-keys",
+        "-t",
+        session_name,
+        key,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=5)
+    except TimeoutError:
+        proc.kill()
+        await proc.wait()
+        logger.warning("send-keys %s to %s timed out", key, session_name)
+
+
 async def _cancel_task(task: asyncio.Task, label: str, session_name: str) -> None:
     """Cancel a background task and absorb however it ended.
 
@@ -613,7 +643,9 @@ class SessionManager:
         mtype = message.get("type")
         if mtype == "input":
             data = message.get("data", "")
-            if data:
+            if data == ESCAPE:
+                await send_key_to_pane(session_name, "Escape")
+            elif data:
                 await managed.pty.write_async(data.encode("utf-8"))
 
         elif mtype == "refresh":
