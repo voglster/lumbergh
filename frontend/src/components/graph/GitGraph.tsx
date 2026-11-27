@@ -592,6 +592,16 @@ function storageKeyFor(prefix: string, sessionName?: string): string {
   return sessionName ? `${prefix}:${sessionName}` : prefix
 }
 
+function EmptyGraph({ graph }: { graph: GraphData | null }) {
+  return (
+    <div className="flex items-center justify-center h-full text-text-muted text-sm text-center px-4">
+      {graph?.notARepo
+        ? "Not a git repository — this session's folder isn't tracked by git"
+        : 'No commits found'}
+    </div>
+  )
+}
+
 export default function GitGraph({
   sessionName,
   onSelectCommit,
@@ -1513,9 +1523,7 @@ export default function GitGraph({
       {/* Graph */}
       <div ref={containerRef} className="flex-1 min-h-0 overflow-auto">
         {nodes.length === 0 && !loading && !error ? (
-          <div className="flex items-center justify-center h-full text-text-muted text-sm">
-            No commits found
-          </div>
+          <EmptyGraph graph={graphData} />
         ) : (
           <div className="relative" style={{ height: totalRows * ROW_HEIGHT }}>
             {/* Branch panel - left column */}

@@ -30,7 +30,7 @@ DEFAULT_RETAIN = 12
 
 # Fields small enough that syncing them incrementally would cost more in bugs
 # than it saves in bytes. They ride along whole on every delta.
-WHOLE_FIELDS = ("branches", "head", "workingChanges", "worktrees", "mine")
+WHOLE_FIELDS = ("branches", "head", "workingChanges", "worktrees", "mine", "notARepo")
 
 
 class GraphHistory:

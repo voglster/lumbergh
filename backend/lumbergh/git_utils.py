@@ -730,14 +730,13 @@ def get_graph_log(
     needs an ``identity`` to mean anything; without one the graph is unfiltered,
     which is the safe way to be wrong.
     """
-    empty: dict = {"commits": [], "branches": [], "head": None, "worktrees": []}
     try:
         repo = get_repo(cwd)
     except InvalidGitRepositoryError:
-        return empty
+        return _empty_graph(not_a_repo=True)
 
     if not repo.head.is_valid():
-        return empty
+        return _empty_graph(not_a_repo=False)
 
     # Build ref maps
     raw_refs = _build_raw_refs(repo)
@@ -831,6 +830,22 @@ def get_graph_log(
         "workingChanges": working_changes,
         "worktrees": _build_graph_worktrees(cwd, session_paths),
         "mine": {"available": bool(identity), "active": filtering},
+        "notARepo": False,
+    }
+    payload["version"] = graph_version(payload)
+    return payload
+
+
+def _empty_graph(not_a_repo: bool) -> dict:
+    """A graph with nothing to draw: a folder git does not track, or a repo with no
+    commits yet. It still needs a version, since every response is stamped with one."""
+    payload: dict = {
+        "commits": [],
+        "branches": [],
+        "head": None,
+        "workingChanges": None,
+        "worktrees": [],
+        "notARepo": not_a_repo,
     }
     payload["version"] = graph_version(payload)
     return payload

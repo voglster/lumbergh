@@ -182,6 +182,9 @@ function InSyncView({
   )
 }
 
+/** The error `GET /git/remote-status` sends for a folder outside any repo. */
+const NOT_A_REPO = 'Not a git repository'
+
 export default function RemoteStatusView({
   remoteStatus,
   isPushing,
@@ -193,6 +196,15 @@ export default function RemoteStatusView({
 }: Props) {
   if (!remoteStatus) {
     return <div className="text-text-muted">No changes detected</div>
+  }
+
+  if (remoteStatus.error === NOT_A_REPO) {
+    return (
+      <div className="text-center">
+        <div className="text-lg text-text-secondary mb-1">{NOT_A_REPO}</div>
+        <div className="text-text-muted">This session's folder isn't tracked by git</div>
+      </div>
+    )
   }
 
   if (remoteStatus.ahead > 0 && remoteStatus.behind > 0) {
