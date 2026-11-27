@@ -54,6 +54,12 @@ authority on syntax — run `lb <command> --help` when unsure.
   The output names the `base` it branched from (ref + sha). `--base <b>` resolves against
   the branch's upstream when the local copy is behind it — `lb land --push` leaves local
   branches stale — and prints a `base_note` whenever local and upstream disagree.
+- `lb close <name> [<name> …]` — kill a session's tmux and remove it from the dashboard.
+  Works on a dead record too. A worktree session's worktree stays on disk; the output names
+  it, and `lb worktree reap` removes it once its work has landed.
+- `lb prune [--yes]` — list dashboard records whose tmux session is gone (the dashboard's
+  Inactive Sessions, which the user can restart). Nothing is removed without `--yes`; to
+  drop only some, `lb close` them by name.
 
 ## Bill's files, when you can't reach his filesystem
 

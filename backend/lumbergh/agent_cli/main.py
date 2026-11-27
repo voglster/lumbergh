@@ -55,6 +55,8 @@ FLAGS = {
     "init": {"--repo", "--delivery", "--smoke", "--dep-sync"},
     "land": {"--run", "--onto", "--push", "--smoke", "--skip-smoke"},
     "teardown": {"--run", "--force", "--dry-run"},
+    "close": set(),
+    "prune": {"--yes"},
     "babysit": {"--session", "--stop", "--list", "--refresh"},
     "brief": {"--name", "--file", "--json"},
     "report": {
@@ -84,6 +86,7 @@ _BOOL_FLAGS = {
     "--list",
     "--refresh",
     "--heal",
+    "--yes",
 }
 
 # Flags that accumulate instead of last-one-wins, per command. `land`/`teardown` take a
@@ -136,6 +139,13 @@ _COMMAND_HELP = {
         "[--smoke '<cmd>'] [--skip-smoke]  (repeat --run to land several runs in one push)"
     ),
     "teardown": "lb teardown --run <id> [--run <id> …] [--dry-run] [--force]",
+    "close": (
+        "lb close <name> [<name> …]  (kills the tmux session if it is running and removes it "
+        "from the dashboard; a worktree stays on disk)"
+    ),
+    "prune": (
+        "lb prune [--yes]  (lists dashboard records whose tmux session is gone; --yes removes them)"
+    ),
     "init": (
         "lb init --repo <path> [--delivery pr|branch|commit] [--smoke '<cmd>'] "
         "[--dep-sync '<install cmd>']"
@@ -281,6 +291,8 @@ def main(argv=None) -> int:
         "batch": lambda: _cmd_batch(flags),
         "land": lambda: _cmd_land(flags),
         "teardown": lambda: _cmd_teardown(flags),
+        "close": lambda: _cmd_close(positional),
+        "prune": lambda: _cmd_prune(flags),
         "init": lambda: _cmd_init(flags),
         "babysit": lambda: _cmd_babysit(flags),
         "brief": lambda: _cmd_brief(positional, flags),
@@ -540,6 +552,18 @@ def _cmd_teardown(flags) -> int:
     from lumbergh.agent_cli import teardown as teardown_cli
 
     return teardown_cli.run(flags)
+
+
+def _cmd_close(positional) -> int:
+    from lumbergh.agent_cli import close as close_cli
+
+    return close_cli.run_close(positional)
+
+
+def _cmd_prune(flags) -> int:
+    from lumbergh.agent_cli import close as close_cli
+
+    return close_cli.run_prune(flags)
 
 
 def _cmd_init(flags) -> int:

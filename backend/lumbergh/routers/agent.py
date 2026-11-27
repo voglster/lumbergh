@@ -220,3 +220,58 @@ async def prompt(name: str, body: PromptBody):
                 break
             await asyncio.sleep(0.25)
     return {"session": name, "sent": body.text, "state": _state(name), "changed": changed}
+
+
+def _session_records():
+    """The sessions router, imported late: it pulls in most of the app."""
+    from lumbergh.routers import sessions
+
+    return sessions
+
+
+@router.delete("/sessions/{name}")
+def close(name: str):
+    """Kill a session's tmux and drop it from the dashboard.
+
+    Sync because killing tmux blocks. A worktree is left on disk: closing a session
+    is not a decision about its unlanded work, and ``lb worktree reap`` is.
+    """
+    records = _session_records()
+    live = records.get_live_sessions()
+    stored = records.get_stored_sessions()
+    if name not in live and name not in stored:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": f'no session named "{name}"', "sessions": sorted({*live, *stored})},
+        )
+    meta = stored.get(name, {})
+    records.delete_session(name)
+    return {
+        "session": name,
+        "killed": name in live,
+        "worktree": meta.get("workdir") if meta.get("type") == "worktree" else None,
+    }
+
+
+class PruneBody(BaseModel):
+    dry_run: bool = True
+
+
+@router.post("/sessions/prune")
+def prune(body: PruneBody):
+    """Drop dashboard records whose tmux session is gone.
+
+    Those records are the dashboard's "Inactive Sessions", which can be restarted, so
+    the default is to list them and remove nothing.
+    """
+    records = _session_records()
+    live = records.get_live_sessions()
+    dead = [
+        {"session": name, "workdir": meta.get("workdir", "")}
+        for name, meta in records.get_stored_sessions().items()
+        if name not in live
+    ]
+    if not body.dry_run:
+        for row in dead:
+            records.delete_session(row["session"])
+    return {"dry_run": body.dry_run, "sessions": dead}
