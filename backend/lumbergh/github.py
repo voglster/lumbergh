@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 PR_CACHE_TTL = 60  # seconds — a PR list is decoration, not state to poll hard
 GH_TIMEOUT = 10  # seconds — gh talks to the network; never block on it
 
-PR_FIELDS = "number,title,state,url,headRefName,isDraft"
+PR_FIELDS = "number,title,state,url,headRefName,headRefOid,isDraft"
 # `gh pr list` pages at 30 by default, and a busy monorepo runs well past that;
 # a PR missing from the list is indistinguishable from a branch with no PR.
 PR_LIMIT = 500
