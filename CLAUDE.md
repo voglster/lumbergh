@@ -244,6 +244,30 @@ To turn either mode on persistently, put the variables in
 `~/.config/lumbergh/backend.env` (`KEY=value` lines). `backend/start.sh` loads that file
 when it exists, so the settings stay out of the repo and out of every other shell.
 
+## Session Events Webhook (loom)
+
+`session_events.py` pushes session state to an outside hub instead of making it poll.
+With `LUMBERGH_LOOM_WEBHOOK_URL` set, each idle-monitor sweep (~2s) POSTs every session
+whose `idleState` / `needsAnswer` / `unseen` / `alive` changed since the last delivery, as
+the full `GET /api/sessions` row. A session that is gone entirely is sent as
+`{"name", "alive": false, "removed": true}`. Body: `source`, `kind: "session_state"`,
+`machine` (`LUMBERGH_MACHINE_NAME`, default hostname), `sessions`, `timestamp`. Auth
+works like the overseer webhook's: `LUMBERGH_LOOM_WEBHOOK_KEY`, sent as a bearer token
+unless `LUMBERGH_LOOM_WEBHOOK_HEADER` names another header. The first sweep after a start
+sends everything (a snapshot). A failed POST holds off a minute, then resends whatever
+changed. Delivery runs on its own single thread and skips a sweep while the last one is
+still out, so a slow receiver never holds up the monitor.
+
+Sessions also carry two things a dispatcher hands them at start, on both
+`POST /api/sessions` and `lb spawn`:
+- **`meta`**: an opaque dict (≤4KB), echoed in every session row. Change it later with
+  `PATCH /api/agent/sessions/{name}/meta` or `lb meta`.
+- **`append_system_prompt`**: claude-code only. Written to
+  `~/.config/lumbergh/session_instructions/<name>.md` and passed as
+  `--append-system-prompt-file`. The text can't go on the command line, because
+  `send-keys` would press Enter at every newline. It is re-applied on reset and resume,
+  and deleted with the session.
+
 ## Debugging Event Loop Lag
 
 Lumbergh serves terminals, polls and clicks from one event loop, so a handler

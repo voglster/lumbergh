@@ -1,5 +1,6 @@
 """`lb spawn` — one call for worktree + worker + brief delivery."""
 
+import json
 from pathlib import Path
 
 from lumbergh.agent_cli.main import _COMMAND_HELP, _emit, _err, _request
@@ -20,12 +21,40 @@ def _absolute(path: str) -> str:
     return str(Path(path).expanduser().resolve())
 
 
+def _meta(raw: str | None) -> dict | None:
+    if raw is None:
+        return None
+    try:
+        meta = json.loads(raw)
+    except ValueError:
+        meta = None
+    if not isinstance(meta, dict):
+        raise ValueError("--meta takes a JSON object, e.g. --meta '{\"loom_thread\": 42}'")
+    return meta
+
+
+def _instructions(path: str | None) -> str | None:
+    """Read here, not on the server: the file is the caller's, on the caller's disk."""
+    if path is None:
+        return None
+    try:
+        return Path(path).expanduser().read_text()
+    except OSError as e:
+        raise ValueError(f"--append-system-prompt-file: cannot read {path} ({e.strerror})")
+
+
 def run(flags: dict) -> int:
     missing = [f for f in ("--repo", "--branch", "--kind", "--brief") if not flags.get(f)]
     if missing:
         return _err(f"{', '.join(missing)} required", _HELP, 2)
     if flags["--kind"] not in TASK_KINDS:
         return _err(f"unknown kind `{flags['--kind']}`", "--kind must be ship or scout", 2)
+
+    try:
+        meta = _meta(flags.get("--meta"))
+        instructions = _instructions(flags.get("--append-system-prompt-file"))
+    except ValueError as e:
+        return _err(str(e), _HELP, 2)
 
     body = {
         "repo": flags["--repo"],
@@ -40,6 +69,8 @@ def run(flags: dict) -> int:
         "into": flags.get("--into"),
         "run": flags.get("--run"),
         "delivery": flags.get("--delivery"),
+        "meta": meta,
+        "append_system_prompt": instructions,
     }
     resp = _request("POST", "/api/bill/spawn", json=body)
     if resp.status_code >= 400:

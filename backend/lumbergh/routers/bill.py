@@ -13,7 +13,15 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from lumbergh import babysit, bill_watch, fleet, land, session_attention, worktrees
+from lumbergh import (
+    babysit,
+    bill_watch,
+    fleet,
+    land,
+    session_attention,
+    session_instructions,
+    worktrees,
+)
 from lumbergh import bill as bill_bundle
 from lumbergh import runs as run_groups
 from lumbergh import todos as todo_store
@@ -25,6 +33,7 @@ from lumbergh.db_utils import (
     get_project_db,
 )
 from lumbergh.idle_monitor import idle_monitor, tmux_ref
+from lumbergh.models import SessionLaunchExtras
 from lumbergh.routers.sessions import SESSION_NAME_PATTERN, create_tmux_session, create_tmux_window
 from lumbergh.runs import run_members
 from lumbergh.spawn_delivery import DeliveryResult, deliver_when_ready
@@ -625,7 +634,7 @@ def list_babysit():
     return {"babysits": babysit.list_all()}
 
 
-class SpawnBody(BaseModel):
+class SpawnBody(SessionLaunchExtras):
     repo: str
     branch: str
     kind: str
@@ -802,6 +811,28 @@ def _deliver_brief(name: str, brief: Path, kind: str, mode: str = "commit") -> D
     return deliver_when_ready(name, _brief_delivery(brief, kind, name, mode))
 
 
+def _check_launch_extras(body: SpawnBody) -> None:
+    if body.meta is not None and body.into:
+        raise _fail(
+            "meta",
+            "--meta needs a session of its own to be stored on",
+            "drop --into, or drop --meta",
+        )
+    if body.append_system_prompt:
+        from lumbergh.providers import (
+            InstructionsUnsupportedError,
+            check_instructions_supported,
+            resolve_provider,
+        )
+        from lumbergh.routers.settings import get_settings
+
+        provider = resolve_provider(body.agent_provider, get_settings().get("defaultAgent"))
+        try:
+            check_instructions_supported(provider)
+        except InstructionsUnsupportedError as e:
+            raise _fail("instructions", str(e), "drop the instructions, or use --agent claude-code")
+
+
 def _checked_request(body: SpawnBody) -> tuple[Path, Path, str]:
     """The brief, repo, and worker name a spawn will use — or the stage that refuses it.
 
@@ -815,6 +846,7 @@ def _checked_request(body: SpawnBody) -> tuple[Path, Path, str]:
     """
     if body.kind not in bill_bundle.TASK_KINDS:
         raise _fail("kind", f"unknown kind `{body.kind}`", "kind must be ship or scout")
+    _check_launch_extras(body)
 
     brief = _resolve_brief(body.brief_path)
     if not brief.is_file():
@@ -910,7 +942,17 @@ def spawn(body: SpawnBody):
     # whatever conversation last ran in this directory. Worktree paths are derived from
     # the branch name and so get reused, and a resumed agent answers the brief with its
     # predecessor's already-delivered outcome.
-    launch = get_launch_command(body.agent_provider, get_settings().get("defaultAgent"), fresh=True)
+    instructions = (
+        session_instructions.write(target, body.append_system_prompt)
+        if body.append_system_prompt
+        else None
+    )
+    launch = get_launch_command(
+        body.agent_provider,
+        get_settings().get("defaultAgent"),
+        fresh=True,
+        system_prompt_file=instructions,
+    )
     try:
         if body.into:
             create_tmux_window(body.into, name, workdir, launch_command=launch)
@@ -931,6 +973,8 @@ def spawn(body: SpawnBody):
                 agent_provider=body.agent_provider,
                 worktree_parent_repo=str(repo.resolve()),
                 worktree_branch=body.branch,
+                **({"meta": body.meta} if body.meta is not None else {}),
+                **({"append_system_prompt_file": str(instructions)} if instructions else {}),
             )
         except Exception as e:
             # Its own stage: failing to record the task is a store problem, not a delivery

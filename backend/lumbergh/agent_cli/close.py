@@ -1,4 +1,6 @@
-"""`lb close` and `lb prune` — take sessions off the dashboard."""
+"""`lb close`, `lb prune` and `lb meta` — manage sessions as dashboard records."""
+
+import json
 
 from lumbergh.agent_cli.main import _COMMAND_HELP, _emit, _err, _request
 from lumbergh.agent_cli.toon import render_collection
@@ -58,4 +60,28 @@ def run_prune(flags: dict) -> int:
             "be restarted. Run `lb prune --yes` to remove them all, or "
             "`lb close <name> …` to remove only some"
         )
+    return 0
+
+
+def run_meta(positional: list[str], flags: dict) -> int:
+    help_text = _COMMAND_HELP["meta"]
+    if len(positional) != 2:
+        return _err("name one session and give one JSON object", help_text, 2)
+    name, raw = positional
+    try:
+        meta = json.loads(raw)
+    except ValueError:
+        meta = None
+    if not isinstance(meta, dict):
+        return _err("meta must be a JSON object", help_text, 2)
+    resp = _request(
+        "PATCH",
+        f"/api/agent/sessions/{name}/meta",
+        json={"meta": meta, "replace": "--replace" in flags},
+    )
+    if resp.status_code >= 400:
+        detail = resp.json().get("detail", {})
+        error = detail.get("error") if isinstance(detail, dict) else str(detail)
+        return _err(error or f"could not set meta on {name}", help_text, 1)
+    _emit(f"meta[{name}]: {json.dumps(resp.json()['meta'])}")
     return 0

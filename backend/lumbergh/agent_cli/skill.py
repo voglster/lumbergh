@@ -73,6 +73,12 @@ authority on syntax — run `lb <command> --help` when unsure.
   The output names the `base` it branched from (ref + sha). `--base <b>` resolves against
   the branch's upstream when the local copy is behind it — `lb land --push` leaves local
   branches stale — and prints a `base_note` whenever local and upstream disagree.
+  `--meta '<json object>'` stores an opaque label on the worker's session (echoed by the
+  sessions list); `--append-system-prompt-file <file>` starts the agent with that file's
+  text added to its system prompt, and again on every reset (claude-code only).
+- `lb meta <name> '<json object>' [--replace]` — label a running session, e.g. with the
+  thread it serves. Keys merge into its existing meta, a null value removes one, and
+  `--replace` sets the whole dict.
 - `lb close <name> [<name> …]` — kill a session's tmux and remove it from the dashboard.
   Works on a dead record too. A worktree session's worktree stays on disk; the output names
   it, and `lb worktree reap` removes it once its work has landed.

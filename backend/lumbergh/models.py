@@ -2,9 +2,10 @@
 Shared Pydantic models for the Lumbergh backend.
 """
 
-from typing import Literal
+import json
+from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 
 class TmuxCommand(BaseModel):
@@ -137,7 +138,29 @@ class QuickWorktreeRequest(BaseModel):
     parent_repo: str
 
 
-class CreateSessionRequest(BaseModel):
+META_MAX_BYTES = 4096
+INSTRUCTIONS_MAX_CHARS = 64_000
+
+
+def check_meta_size(meta: dict[str, Any] | None) -> dict[str, Any] | None:
+    """``meta`` is an opaque label for whoever started the session, not a data store."""
+    if meta is not None and len(json.dumps(meta)) > META_MAX_BYTES:
+        raise ValueError(f"meta must serialize to at most {META_MAX_BYTES} bytes")
+    return meta
+
+
+class SessionLaunchExtras(BaseModel):
+    """What an outside dispatcher can hand a session it starts."""
+
+    # Opaque, stored on the session and echoed by GET /api/sessions.
+    meta: dict[str, Any] | None = None
+    # Extra system instructions the agent starts with, and again on every reset/resume.
+    append_system_prompt: str | None = Field(default=None, max_length=INSTRUCTIONS_MAX_CHARS)
+
+    _meta_size = field_validator("meta")(check_meta_size)
+
+
+class CreateSessionRequest(SessionLaunchExtras):
     """Request to create a new tmux session."""
 
     name: str = ""  # Auto-derived from workdir if empty

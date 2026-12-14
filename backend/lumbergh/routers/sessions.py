@@ -23,7 +23,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from tinydb import Query
 
-from lumbergh import quick_worktree, session_attention, todo_spawn, worktrees
+from lumbergh import quick_worktree, session_attention, session_instructions, todo_spawn, worktrees
 from lumbergh import todos as todo_store
 from lumbergh.bill_nudge import BILL_SESSION
 from lumbergh.constants import IGNORE_DIRS, REPO_SEARCH_SKIP_DIRS, SCRATCH_DIR, TMUX_CMD
@@ -97,7 +97,12 @@ from lumbergh.models import (
     TodoMoveRequest,
     WorktreeConfig,
 )
-from lumbergh.providers import get_launch_command
+from lumbergh.providers import (
+    InstructionsUnsupportedError,
+    check_instructions_supported,
+    get_launch_command,
+    resolve_provider,
+)
 from lumbergh.tmux_pty import IS_WINDOWS
 
 logger = logging.getLogger(__name__)
@@ -622,87 +627,92 @@ def _annotate_hierarchy(sessions: list[dict]) -> None:
         s["parent"] = overseer_by_path.get(parent_key) if parent_key else None
 
 
+def _status_fields(status_info: dict) -> dict:
+    return {
+        "status": status_info.get("status"),
+        "statusUpdatedAt": status_info.get("statusUpdatedAt"),
+        "idleState": status_info.get("idleState"),
+        "idleStateUpdatedAt": status_info.get("idleStateUpdatedAt"),
+        "unseen": status_info.get("unseen", False),
+        "attentionState": status_info.get("attentionState"),
+        "needsAnswer": status_info.get("needsAnswer", False),
+        "needsAnswerReason": status_info.get("needsAnswerReason"),
+    }
+
+
+def _stored_row(name: str, meta: dict, live_info: dict, status_info: dict) -> dict:
+    return {
+        "name": name,
+        "workdir": meta.get("workdir", ""),
+        "description": meta.get("description", ""),
+        "displayName": meta.get("displayName", ""),
+        "alive": live_info.get("alive", False),
+        "attached": live_info.get("attached", False),
+        "windows": live_info.get("windows", 0),
+        **_status_fields(status_info),
+        "type": meta.get("type", "direct"),
+        "worktreeParentRepo": meta.get("worktree_parent_repo"),
+        "worktreeBranch": meta.get("worktree_branch"),
+        "lastUsedAt": meta.get("lastUsedAt"),
+        "paused": meta.get("paused", False),
+        "agentProvider": meta.get("agent_provider"),
+        "tabVisibility": meta.get("tab_visibility"),
+        "cloudEnabled": meta.get("cloud_enabled", False),
+        "theOne": meta.get("the_one", False),
+        "scratch": meta.get("type") == "scratch",
+        "meta": meta.get("meta"),
+    }
+
+
+def _orphan_row(name: str, live_info: dict, status_info: dict) -> dict:
+    """A tmux session created outside Lumbergh, which has no stored record."""
+    return {
+        "name": name,
+        "workdir": None,
+        "description": None,
+        "displayName": "",
+        "alive": True,
+        "attached": live_info.get("attached", False),
+        "windows": live_info.get("windows", 0),
+        **_status_fields(status_info),
+        "type": "direct",
+        "worktreeParentRepo": None,
+        "worktreeBranch": None,
+        "lastUsedAt": None,
+        "paused": False,
+        "agentProvider": None,
+        "tabVisibility": None,
+        "theOne": False,
+        "meta": None,
+    }
+
+
+def session_rows(live: dict | None = None, stored: dict | None = None) -> list[dict]:
+    """Every session as ``GET /api/sessions`` lists it, with no cleanup side effects."""
+    live = get_live_sessions() if live is None else live
+    stored = get_stored_sessions() if stored is None else stored
+    rows = [
+        _stored_row(name, meta, live.get(name, {}), get_session_status(name))
+        for name, meta in stored.items()
+    ]
+    rows += [
+        _orphan_row(name, live_info, get_session_status(name))
+        for name, live_info in live.items()
+        if name not in stored
+    ]
+    _annotate_hierarchy(rows)
+    return rows
+
+
 @router.get("")
 async def list_sessions():
     """List all sessions (merge TinyDB metadata + live tmux state)."""
     _cleanup_stale_scratch()
     _reap_dead_worktree_sessions()
     live = get_live_sessions()
-    stored = get_stored_sessions()
     # Sessions come and go; their attention flags used to stay behind forever.
     session_attention.forget_missing(set(live))
-
-    sessions = []
-    seen_names = set()
-
-    for name, meta in stored.items():
-        seen_names.add(name)
-        live_info = live.get(name, {})
-        status_info = get_session_status(name)
-        sessions.append(
-            {
-                "name": name,
-                "workdir": meta.get("workdir", ""),
-                "description": meta.get("description", ""),
-                "displayName": meta.get("displayName", ""),
-                "alive": live_info.get("alive", False),
-                "attached": live_info.get("attached", False),
-                "windows": live_info.get("windows", 0),
-                "status": status_info.get("status"),
-                "statusUpdatedAt": status_info.get("statusUpdatedAt"),
-                "idleState": status_info.get("idleState"),
-                "idleStateUpdatedAt": status_info.get("idleStateUpdatedAt"),
-                "unseen": status_info.get("unseen", False),
-                "attentionState": status_info.get("attentionState"),
-                "needsAnswer": status_info.get("needsAnswer", False),
-                "needsAnswerReason": status_info.get("needsAnswerReason"),
-                "type": meta.get("type", "direct"),
-                "worktreeParentRepo": meta.get("worktree_parent_repo"),
-                "worktreeBranch": meta.get("worktree_branch"),
-                "lastUsedAt": meta.get("lastUsedAt"),
-                "paused": meta.get("paused", False),
-                "agentProvider": meta.get("agent_provider"),
-                "tabVisibility": meta.get("tab_visibility"),
-                "cloudEnabled": meta.get("cloud_enabled", False),
-                "theOne": meta.get("the_one", False),
-                "scratch": meta.get("type") == "scratch",
-            }
-        )
-
-    # Include orphan tmux sessions (created outside Lumbergh)
-    for name, live_info in live.items():
-        if name not in seen_names:
-            status_info = get_session_status(name)
-            sessions.append(
-                {
-                    "name": name,
-                    "workdir": None,
-                    "description": None,
-                    "displayName": "",
-                    "alive": True,
-                    "attached": live_info.get("attached", False),
-                    "windows": live_info.get("windows", 0),
-                    "status": status_info.get("status"),
-                    "statusUpdatedAt": status_info.get("statusUpdatedAt"),
-                    "idleState": status_info.get("idleState"),
-                    "idleStateUpdatedAt": status_info.get("idleStateUpdatedAt"),
-                    "unseen": status_info.get("unseen", False),
-                    "attentionState": status_info.get("attentionState"),
-                    "needsAnswer": status_info.get("needsAnswer", False),
-                    "needsAnswerReason": status_info.get("needsAnswerReason"),
-                    "type": "direct",
-                    "worktreeParentRepo": None,
-                    "worktreeBranch": None,
-                    "lastUsedAt": None,
-                    "paused": False,
-                    "agentProvider": None,
-                    "tabVisibility": None,
-                    "theOne": False,
-                }
-            )
-
-    _annotate_hierarchy(sessions)
-    return {"sessions": sessions}
+    return {"sessions": session_rows(live)}
 
 
 @router.post("/{name}/touch")
@@ -894,13 +904,21 @@ def _fork_launch_command(body: CreateSessionRequest) -> str:
     return command
 
 
-def _spawn_tmux_or_raise(body: CreateSessionRequest, workdir: Path) -> None:
-    """Spawn the tmux session, mapping exceptions to meaningful HTTP errors."""
-    launch_cmd = (
-        _fork_launch_command(body)
-        if body.fork_from
-        else _resolve_launch_command(body.agent_provider, fresh=body.fresh)
-    )
+def _spawn_tmux_or_raise(body: CreateSessionRequest, workdir: Path) -> Path | None:
+    """Spawn the tmux session, mapping exceptions to meaningful HTTP errors.
+
+    Returns the instructions file the agent was started with, if any.
+    """
+    instructions = None
+    if body.fork_from:
+        launch_cmd = _fork_launch_command(body)
+    else:
+        _check_instructions(body.agent_provider, body.append_system_prompt)
+        if body.append_system_prompt:
+            instructions = session_instructions.write(body.name, body.append_system_prompt)
+        launch_cmd = _resolve_launch_command(
+            body.agent_provider, fresh=body.fresh, system_prompt_file=instructions
+        )
     try:
         create_tmux_session(body.name, workdir, launch_command=launch_cmd)
     except RuntimeError as e:
@@ -912,15 +930,45 @@ def _spawn_tmux_or_raise(body: CreateSessionRequest, workdir: Path) -> None:
             detail=f"Failed to spawn tmux ({e.__class__.__name__}: {e}). "
             "The backend may have hit its file-descriptor limit; restart it and retry.",
         )
+    return instructions
 
 
-def _resolve_launch_command(agent_provider: str | None, *, fresh: bool = False) -> str:
+def _check_instructions(agent_provider: str | None, instructions: str | None) -> None:
+    """Refuse instructions the agent can't take before anything has been created."""
+    if not instructions:
+        return
+    from lumbergh.routers.settings import get_settings
+
+    provider = resolve_provider(agent_provider, get_settings().get("defaultAgent"))
+    try:
+        check_instructions_supported(provider)
+    except InstructionsUnsupportedError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+def _resolve_launch_command(
+    agent_provider: str | None, *, fresh: bool = False, system_prompt_file: Path | None = None
+) -> str:
     """Resolve the agent launch command from provider + global settings."""
     from lumbergh.routers.settings import get_settings
 
     settings = get_settings()
     default_agent = settings.get("defaultAgent")
-    return get_launch_command(agent_provider, default_agent, fresh=fresh)
+    return get_launch_command(
+        agent_provider, default_agent, fresh=fresh, system_prompt_file=system_prompt_file
+    )
+
+
+def _relaunch_command(record: dict) -> str:
+    """The command that restarts a stored session's agent, with the instructions it began with."""
+    return _resolve_launch_command(
+        record.get("agent_provider"), system_prompt_file=session_instructions.stored_file(record)
+    )
+
+
+def _optional_fields(**fields: object) -> dict[str, object]:
+    """Record fields that are only stored when the session has them."""
+    return {key: value for key, value in fields.items() if value}
 
 
 @router.post("")
@@ -978,7 +1026,7 @@ def create_session(body: CreateSessionRequest):
                 "worktreeBranch": meta.get("worktree_branch"),
             }
 
-    _spawn_tmux_or_raise(body, workdir)
+    instructions = _spawn_tmux_or_raise(body, workdir)
 
     session_q = Query()
     session_data: dict[str, object] = {
@@ -988,11 +1036,13 @@ def create_session(body: CreateSessionRequest):
         "type": session_type,
         "agent_provider": body.agent_provider,
         "tab_visibility": body.tab_visibility,
+        **_optional_fields(
+            worktree_parent_repo=worktree_parent_repo,
+            worktree_branch=worktree_branch,
+            meta=body.meta,
+            append_system_prompt_file=str(instructions) if instructions else None,
+        ),
     }
-    if worktree_parent_repo:
-        session_data["worktree_parent_repo"] = worktree_parent_repo
-    if worktree_branch:
-        session_data["worktree_branch"] = worktree_branch
 
     sessions_table.upsert(session_data, session_q.name == body.name)
 
@@ -1014,6 +1064,7 @@ def create_session(body: CreateSessionRequest):
         "type": session_type,
         "worktreeParentRepo": worktree_parent_repo,
         "worktreeBranch": worktree_branch,
+        "meta": body.meta,
     }
 
 
@@ -1132,7 +1183,7 @@ async def reset_session(name: str):
         errors="replace",
     )
 
-    launch_cmd = _resolve_launch_command(session_meta.get("agent_provider"))
+    launch_cmd = _relaunch_command(session_meta)
 
     # Activate venv if found
     venv_activate = find_venv_activate(workdir)
@@ -1334,7 +1385,7 @@ async def resume_session(name: str):
         raise HTTPException(status_code=400, detail=f"Session '{name}' has no workdir configured")
     workdir = Path(workdir_str)
 
-    launch_cmd = _resolve_launch_command(session_meta.get("agent_provider"))
+    launch_cmd = _relaunch_command(session_meta)
 
     if name in live:
         shell_pid = _get_pane_pid(name)
@@ -1436,6 +1487,7 @@ def delete_session(name: str, cleanup_worktree: bool = False):
 
     session_q = Query()
     sessions_table.remove(session_q.name == name)
+    session_instructions.remove(name)
 
     # Notify cloud tunnel of session change
     from lumbergh.tunnel import cloud_tunnel

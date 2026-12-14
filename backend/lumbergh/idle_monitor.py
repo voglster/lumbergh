@@ -27,7 +27,7 @@ from datetime import UTC, datetime
 
 import libtmux
 
-from lumbergh import question_detector, session_attention, session_identity
+from lumbergh import question_detector, session_attention, session_events, session_identity
 from lumbergh.constants import TMUX_CMD
 from lumbergh.db_utils import (
     get_session_data_db,
@@ -349,6 +349,8 @@ class IdleMonitor:
                 raise result
             if isinstance(result, BaseException):
                 logger.warning("idle check failed for %s: %s", target, result, exc_info=result)
+
+        session_events.kick()
 
         try:
             await self._maybe_nudge_bill(loop)

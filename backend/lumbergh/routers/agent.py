@@ -9,15 +9,17 @@ import asyncio
 import re
 import time
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from lumbergh import session_attention
 from lumbergh.activity.resolve import resolve_adapter
 from lumbergh.activity.resolve import session_meta as _meta
 from lumbergh.detect import regions
 from lumbergh.idle_monitor import idle_monitor, tmux_ref
+from lumbergh.models import check_meta_size
 from lumbergh.tmux_pty import capture_pane_text, send_text
 
 router = APIRouter(prefix="/api/agent")
@@ -230,11 +232,12 @@ def _session_records():
 
 
 @router.delete("/sessions/{name}")
-def close(name: str):
+def close(name: str, cleanup_worktree: bool = False):
     """Kill a session's tmux and drop it from the dashboard.
 
-    Sync because killing tmux blocks. A worktree is left on disk: closing a session
-    is not a decision about its unlanded work, and ``lb worktree reap`` is.
+    Sync because killing tmux blocks. A worktree stays on disk unless the caller asks
+    for ``cleanup_worktree``: closing a session is not by itself a decision about its
+    unlanded work.
     """
     records = _session_records()
     live = records.get_live_sessions()
@@ -245,11 +248,12 @@ def close(name: str):
             detail={"error": f'no session named "{name}"', "sessions": sorted({*live, *stored})},
         )
     meta = stored.get(name, {})
-    records.delete_session(name)
+    result = records.delete_session(name, cleanup_worktree=cleanup_worktree) or {}
     return {
         "session": name,
         "killed": name in live,
         "worktree": meta.get("workdir") if meta.get("type") == "worktree" else None,
+        "worktree_removed": bool(result.get("worktreeRemoved")),
     }
 
 
@@ -275,3 +279,37 @@ def prune(body: PruneBody):
         for row in dead:
             records.delete_session(row["session"])
     return {"dry_run": body.dry_run, "sessions": dead}
+
+
+class MetaBody(BaseModel):
+    meta: dict[str, Any]
+    # Replace the whole dict instead of merging keys into it.
+    replace: bool = False
+
+    _meta_size = field_validator("meta")(check_meta_size)
+
+
+@router.patch("/sessions/{name}/meta")
+def set_meta(name: str, body: MetaBody):
+    """Label a session after it has started — say, with the thread it turned out to serve.
+
+    Keys merge into the session's existing ``meta``; a key set to null is removed. A tmux
+    session the dashboard never recorded gets a record of its own to carry the label.
+    """
+    from tinydb import Query
+
+    records = _session_records()
+    doc = records.sessions_table.get(Query().name == name)
+    if doc is None and name not in records.get_live_sessions():
+        raise HTTPException(status_code=404, detail={"error": f'no session named "{name}"'})
+    record = dict(doc) if isinstance(doc, dict) else {"name": name}
+    merged = {} if body.replace else dict(record.get("meta") or {})
+    merged.update(body.meta)
+    meta = {key: value for key, value in merged.items() if value is not None}
+    try:
+        check_meta_size(meta)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail={"error": str(e)})
+    record["meta"] = meta
+    records.sessions_table.upsert(record, Query().name == name)
+    return {"session": name, "meta": meta}

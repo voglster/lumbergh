@@ -62,10 +62,15 @@ def configured() -> bool:
 
 
 def headers() -> dict[str, str]:
-    key = os.environ.get(KEY_ENV, "").strip()
+    return auth_headers(KEY_ENV, HEADER_ENV)
+
+
+def auth_headers(key_env: str, header_env: str) -> dict[str, str]:
+    """The auth header a webhook's key travels in, read from the two named variables."""
+    key = os.environ.get(key_env, "").strip()
     if not key:
         return {}
-    name = os.environ.get(HEADER_ENV, "").strip() or DEFAULT_HEADER
+    name = os.environ.get(header_env, "").strip() or DEFAULT_HEADER
     already_has_scheme = " " in key
     if name.lower() == "authorization" and not already_has_scheme:
         return {name: f"Bearer {key}"}

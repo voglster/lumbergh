@@ -50,12 +50,15 @@ FLAGS = {
         "--into",
         "--run",
         "--delivery",
+        "--meta",
+        "--append-system-prompt-file",
     },
     "batch": {"--repo", "--run", "--briefs", "--kind", "--base", "--session", "--delivery"},
     "init": {"--repo", "--delivery", "--smoke", "--dep-sync"},
     "land": {"--run", "--onto", "--push", "--smoke", "--skip-smoke"},
     "teardown": {"--run", "--force", "--dry-run"},
     "close": set(),
+    "meta": {"--replace"},
     "prune": {"--yes"},
     "babysit": {"--session", "--stop", "--list", "--refresh"},
     "brief": {"--name", "--file", "--json"},
@@ -87,6 +90,7 @@ _BOOL_FLAGS = {
     "--refresh",
     "--heal",
     "--yes",
+    "--replace",
 }
 
 # Flags that accumulate instead of last-one-wins, per command. `land`/`teardown` take a
@@ -128,7 +132,8 @@ _COMMAND_HELP = {
     "spawn": (
         "lb spawn --repo <path> --branch <b> --kind ship|scout --brief <file> "
         "[--new] [--base <b>] [--name <n>] [--agent <provider>] [--intent '...'] "
-        "[--into <session>] [--run <id>] [--delivery pr|branch|commit]"
+        "[--into <session>] [--run <id>] [--delivery pr|branch|commit] "
+        "[--meta '<json object>'] [--append-system-prompt-file <file>]"
     ),
     "batch": (
         "lb batch --repo <path> --run <id> --briefs <dir|a.md,b.md> --kind ship|scout "
@@ -142,6 +147,11 @@ _COMMAND_HELP = {
     "close": (
         "lb close <name> [<name> …]  (kills the tmux session if it is running and removes it "
         "from the dashboard; a worktree stays on disk)"
+    ),
+    "meta": (
+        "lb meta <name> '<json object>' [--replace]  (labels a running session, e.g. "
+        "'{\"loom_thread\": 42}'; keys merge, a null value removes one, --replace sets the "
+        "whole dict)"
     ),
     "prune": (
         "lb prune [--yes]  (lists dashboard records whose tmux session is gone; --yes removes them)"
@@ -292,6 +302,7 @@ def main(argv=None) -> int:
         "land": lambda: _cmd_land(flags),
         "teardown": lambda: _cmd_teardown(flags),
         "close": lambda: _cmd_close(positional),
+        "meta": lambda: _cmd_meta(positional, flags),
         "prune": lambda: _cmd_prune(flags),
         "init": lambda: _cmd_init(flags),
         "babysit": lambda: _cmd_babysit(flags),
@@ -552,6 +563,12 @@ def _cmd_teardown(flags) -> int:
     from lumbergh.agent_cli import teardown as teardown_cli
 
     return teardown_cli.run(flags)
+
+
+def _cmd_meta(positional, flags) -> int:
+    from lumbergh.agent_cli import close as close_cli
+
+    return close_cli.run_meta(positional, flags)
 
 
 def _cmd_close(positional) -> int:
