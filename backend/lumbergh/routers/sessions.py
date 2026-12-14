@@ -4,6 +4,7 @@ Stores metadata in ~/.config/lumbergh/sessions.json
 """
 
 import asyncio
+import configparser
 import logging
 import mimetypes
 import re
@@ -12,7 +13,7 @@ import shutil
 import subprocess
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from pathlib import Path
@@ -146,39 +147,70 @@ sessions_table = db.table("sessions")
 SESSION_NAME_PATTERN = re.compile(r"^[a-zA-Z0-9_-]+$")
 
 
-def find_git_repos(base_dir: Path, query: str = "", limit: int = 20) -> list[dict]:
-    """Find git repositories under base_dir matching the query."""
-    results: list[dict] = []
+def read_origin(repo: Path) -> str | None:
+    """The origin URL from ``.git/config``, read as a file: no git process per repo.
+
+    Ignores ``include`` and ``insteadOf``, which only matter for a checkout set up by hand
+    in an unusual way. A config that won't parse is reported as no remote.
+    """
+    parser = configparser.ConfigParser(strict=False, interpolation=None)
+    try:
+        parser.read(repo / ".git" / "config", encoding="utf-8")
+    except (configparser.Error, OSError, UnicodeDecodeError):
+        return None
+    return parser.get('remote "origin"', "url", fallback=None) or None
+
+
+def remote_slug(url: str) -> str | None:
+    """``owner/repo``, lowercased, from any ssh or https form of a remote URL."""
+    path = re.sub(r"^[a-z+]+://[^/]+/", "", url.strip(), flags=re.IGNORECASE)
+    path = re.sub(r"^[^/:]+@[^:/]+:", "", path)
+    parts = [p for p in path.rstrip("/").removesuffix(".git").split("/") if p]
+    if len(parts) < 2:
+        return None
+    return "/".join(parts[-2:]).lower()
+
+
+def _walk_repos(directory: Path, depth: int = 0) -> Iterator[Path]:
+    """Every repo checkout under ``directory``, lazily, so a capped search stops early.
+
+    Doesn't descend into a repo, and never yields a worktree: its ``.git`` is a file.
+    """
+    if depth > 3:
+        return
+    try:
+        entries = list(directory.iterdir())
+    except PermissionError:
+        return
+    for entry in entries:
+        if not entry.is_dir() or entry.name.startswith(".") or entry.name in REPO_SEARCH_SKIP_DIRS:
+            continue
+        if (entry / ".git").is_dir():
+            yield entry
+        else:
+            yield from _walk_repos(entry, depth + 1)
+
+
+def find_git_repos(
+    base_dir: Path, query: str = "", limit: int | None = 20, remote: str | None = None
+) -> list[dict]:
+    """Find git repositories under base_dir matching the query, with each one's origin.
+
+    ``remote`` keeps only checkouts of that repo (``owner/repo`` or any URL form of it).
+    """
+    wanted = remote_slug(remote) if remote else None
+    if remote and wanted is None:
+        return []
     query_lower = query.lower()
-
-    def should_skip(name: str) -> bool:
-        return name.startswith(".") or name in REPO_SEARCH_SKIP_DIRS
-
-    def search_dir(directory: Path, depth: int = 0):
-        if depth > 3 or len(results) >= limit:
-            return
-
-        try:
-            for entry in directory.iterdir():
-                if len(results) >= limit:
-                    return
-                if not entry.is_dir() or should_skip(entry.name):
-                    continue
-
-                if (entry / ".git").is_dir():
-                    if query_lower in entry.name.lower():
-                        results.append(
-                            {
-                                "path": str(entry),
-                                "name": entry.name,
-                            }
-                        )
-                else:
-                    search_dir(entry, depth + 1)
-        except PermissionError:
-            pass
-
-    search_dir(base_dir)
+    results: list[dict] = []
+    for repo in _walk_repos(base_dir):
+        if limit is not None and len(results) >= limit:
+            break
+        if query_lower not in repo.name.lower():
+            continue
+        origin = read_origin(repo)
+        if wanted is None or (origin is not None and remote_slug(origin) == wanted):
+            results.append({"path": str(repo), "name": repo.name, "remote": origin})
     return sorted(results, key=lambda x: x["name"].lower())
 
 
@@ -311,8 +343,12 @@ async def validate_directory(path: str):
 
 
 @directories_router.get("/search")
-async def search_directories(query: str = ""):
-    """Search for git repositories in the configured search directory."""
+def search_directories(query: str = "", remote: str | None = None):
+    """Search for git repositories in the configured search directory.
+
+    ``remote`` (``owner/repo``, or any ssh/https URL of it) returns every checkout of
+    that repo, uncapped. Sync: the walk touches the disk, and with no cap it is unbounded.
+    """
     from lumbergh.routers.settings import get_settings
 
     settings = get_settings()
@@ -320,7 +356,7 @@ async def search_directories(query: str = ""):
     if not base_dir.exists():
         return {"directories": []}
 
-    directories = find_git_repos(base_dir, query, limit=20)
+    directories = find_git_repos(base_dir, query, limit=None if remote else 20, remote=remote)
     return {"directories": directories}
 
 
