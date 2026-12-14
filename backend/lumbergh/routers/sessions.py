@@ -1542,6 +1542,36 @@ async def session_git_diff(name: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# The previewable formats, named here rather than left to `mimetypes`: its table
+# comes from the OS's mime.types when there is one and a short built-in list when
+# there isn't, and Python 3.11's list has no `.ogg`, so a sound file went out as
+# application/octet-stream on any machine without that file.
+_MEDIA_TYPES = {
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".opus": "audio/ogg",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".flac": "audio/flac",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".weba": "audio/webm",
+    ".mp4": "video/mp4",
+    ".m4v": "video/mp4",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
+    ".ogv": "video/ogg",
+    ".webp": "image/webp",
+    ".avif": "image/avif",
+    ".svg": "image/svg+xml",
+}
+
+
+def _media_type(path: str) -> str:
+    known = _MEDIA_TYPES.get(Path(path).suffix.lower())
+    return known or mimetypes.guess_type(path)[0] or "application/octet-stream"
+
+
 @router.get("/{name}/git/blob")
 def session_git_blob(name: str, ref: str, path: str):
     """A file's raw bytes at a commit, for previewing media the working tree no
@@ -1552,7 +1582,7 @@ def session_git_blob(name: str, ref: str, path: str):
     cached = blob_file(get_session_workdir(name), ref, path)
     if cached is None:
         raise HTTPException(status_code=404, detail=f"{path} not found at {ref}")
-    media_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
+    media_type = _media_type(path)
     return FileResponse(cached, media_type=media_type)
 
 

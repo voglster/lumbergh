@@ -1,5 +1,4 @@
 import shutil
-import stat
 import subprocess
 import time
 
@@ -16,16 +15,6 @@ def session_name():
     subprocess.run([TMUX_CMD, "kill-session", "-t", name], capture_output=True)
     yield name
     subprocess.run([TMUX_CMD, "kill-session", "-t", name], capture_output=True)
-
-
-@pytest.fixture
-def fake_agent_bin(tmp_path):
-    # A real binary named `claude`, so its /proc `comm` is `claude` — the process
-    # signal discovery keys on. `exec`ing it replaces the window's shell with it.
-    path = tmp_path / "claude"
-    shutil.copy(shutil.which("sleep"), path)
-    path.chmod(path.stat().st_mode | stat.S_IEXEC)
-    return path
 
 
 def _wait_until(predicate, timeout=5.0):

@@ -105,3 +105,18 @@ def isolated_session_data(tmp_path, monkeypatch):
     session_data.mkdir()
     monkeypatch.setattr(db_utils, "SESSIONS_DATA_DIR", session_data)
     return session_data
+
+
+@pytest.fixture
+def fake_agent_bin(tmp_path):
+    """A long-lived process named `claude`, the name agent discovery keys on.
+
+    A script, not a renamed copy of `sleep`: Ubuntu 26.04's coreutils is one
+    multi-call binary that picks its command from the name it was run as, so a
+    copy called `claude` exits at once. A script keeps its own filename as its
+    process name as long as it does not `exec` away, so `sleep` runs as its child.
+    """
+    path = tmp_path / "claude"
+    path.write_text('#!/bin/sh\nsleep "$1"\nexit 0\n')
+    path.chmod(0o755)
+    return path
