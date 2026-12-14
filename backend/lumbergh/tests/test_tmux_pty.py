@@ -201,6 +201,17 @@ def test_exec_tmux_attach_preserves_explicit_term(monkeypatch):
     assert captured["TERM"] == "screen-256color"
 
 
+def test_exec_tmux_attach_asks_tmux_to_pass_hyperlinks_through(monkeypatch):
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(tmux_pty.os, "execlp", lambda *args: captured.update(args=args))
+
+    tmux_pty._exec_tmux_attach("mysession")
+
+    args = list(captured["args"])
+    assert args[args.index("-T") + 1] == "hyperlinks"
+    assert args.index("-T") < args.index("attach-session")
+
+
 def test_kill_tmux_session_returns_true_on_success(monkeypatch):
     def fake_run(argv, **_kwargs):
         assert argv == [tmux_pty.TMUX_CMD, "kill-session", "-t", "mysession"]

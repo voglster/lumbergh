@@ -2,6 +2,7 @@ import { useRef, useEffect, useCallback, useState, memo } from 'react'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
+import { openTerminalLink } from '../utils/terminalLinks'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import '@xterm/xterm/css/xterm.css'
 import { useTerminalSocket } from '../hooks/useTerminalSocket'
@@ -527,6 +528,7 @@ export default memo(function Terminal({
       logLevel: debugEnabledRef.current ? 'debug' : 'info',
       // Required so we can set term.unicode.activeVersion below (Unicode11Addon's API)
       allowProposedApi: true,
+      linkHandler: { activate: (_event, uri) => openTerminalLink(uri) },
       theme: {
         background: termBg,
         foreground: termFg,
@@ -673,6 +675,10 @@ export default memo(function Terminal({
     let clickStartX = 0
     let clickStartY = 0
     let isClick = false
+    // The real release of a click we already replayed. It reaches xterm after the
+    // replay, a second release of the same click, which a link under the pointer
+    // answers by opening a second time.
+    let swallowReleases = false
 
     // Freeze/thaw output around a drag-select so it survives Claude Code's live
     // redraws: while frozen, incoming output is buffered (see handleData) and
@@ -742,7 +748,12 @@ export default memo(function Terminal({
     const onMouseEvent = (e: MouseEvent | PointerEvent) => {
       if (isTouch || bypass) return
       if (e.button === 0) {
+        if (swallowReleases && isUp(e.type)) {
+          e.stopImmediatePropagation()
+          return
+        }
         if (isDown(e.type)) {
+          swallowReleases = false
           clickStartX = e.clientX
           clickStartY = e.clientY
           isClick = true
@@ -783,6 +794,8 @@ export default memo(function Terminal({
             })
           )
           bypass = false
+          swallowReleases = true
+          e.stopImmediatePropagation()
           return
         }
         // A drag's mouseup falls through to here: fakeShift so xterm finalizes

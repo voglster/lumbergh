@@ -600,11 +600,18 @@ def _exec_tmux_attach(session_name: str) -> None:
     TERM and tmux exits at startup with
     `open terminal failed: terminal does not support clear`. setdefault
     preserves any explicit TERM the operator passes in.
+
+    ``-T hyperlinks`` tells tmux this client understands OSC 8 links. tmux keeps
+    the links an agent prints (a ticket name with its URL behind it) but strips
+    them for any client that hasn't declared the feature, which left xterm.js
+    showing blue text with nothing to click.
     """
     os.environ.setdefault("TERM", "xterm-256color")
     os.execlp(
         TMUX_CMD,
         TMUX_CMD,
+        "-T",
+        "hyperlinks",
         "attach-session",
         "-t",
         session_name,
