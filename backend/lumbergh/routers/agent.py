@@ -302,8 +302,8 @@ def set_meta(name: str, body: MetaBody):
     doc = records.sessions_table.get(Query().name == name)
     if doc is None and name not in records.get_live_sessions():
         raise HTTPException(status_code=404, detail={"error": f'no session named "{name}"'})
-    record = dict(doc) if isinstance(doc, dict) else {"name": name}
-    merged = {} if body.replace else dict(record.get("meta") or {})
+    record: dict[str, Any] = dict(doc) if isinstance(doc, dict) else {"name": name}
+    merged: dict[str, Any] = {} if body.replace else dict(record.get("meta") or {})
     merged.update(body.meta)
     meta = {key: value for key, value in merged.items() if value is not None}
     try:
