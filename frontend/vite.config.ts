@@ -64,6 +64,9 @@ export default defineConfig({
         theme_color: '#1a1a1a',
         background_color: '#1a1a1a',
         display: 'standalone',
+        // Launching the installed app at a URL (a notification, a shortcut, loom) takes the
+        // open app window there rather than opening a second one.
+        launch_handler: { client_mode: ['navigate-existing', 'auto'] },
         orientation: 'any',
         icons: [
           {
